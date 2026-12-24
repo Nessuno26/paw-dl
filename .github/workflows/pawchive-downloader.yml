@@ -1,1 +1,84 @@
-pawchive-downloader.yml
+
+name: Pawchive Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Pawchive post or creator URL"
+        required: true
+        type: string
+      post_limit:
+        description: "Maximum posts (0 = all)"
+        required: true
+        default: "0"
+        type: string
+      include_files:
+        description: "Extra attachments: zip,psd,pdf (optional)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Validate URL
+        env:
+          PAW_URL: ${{ inputs.url }}
+        run: |
+          if [[ ! "$PAW_URL" =~ ^https://pawchive\.pw/[a-zA-Z0-9_-]+/user/[0-9]+(/post/[0-9]+)?/?$ ]]; then
+            echo "Invalid Pawchive URL"
+            exit 1
+          fi
+
+      - name: Download content
+        env:
+          PAW_URL: ${{ inputs.url }}
+          POST_LIMIT: ${{ inputs.post_limit }}
+          INCLUDE_FILES: ${{ inputs.include_files }}
+        run: |
+          args=("start" "$PAW_URL" "-o" "./downloads")
+
+          if [[ "$POST_LIMIT" =~ ^[0-9]+$ ]] && [ "$POST_LIMIT" -gt 0 ]; then
+            args+=("--post" "$POST_LIMIT")
+          fi
+
+          if [ -n "$INCLUDE_FILES" ]; then
+            args+=("--include-files" "$INCLUDE_FILES")
+          fi
+
+          bun run "${args[@]}"
+
+      - name: Create ZIP
+        if: success()
+        run: |
+          if [ -d downloads ] && [ "$(find downloads -type f | wc -l)" -gt 0 ]; then
+            cd downloads
+            zip -r ../pawchive-downloads.zip .
+          else
+            echo "No files downloaded"
+            exit 1
+          fi
+
+      - name: Upload downloads
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pawchive-downloads
+          path: pawchive-downloads.zip
+          retention-days: 3
+
